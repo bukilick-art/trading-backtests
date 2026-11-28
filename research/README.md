@@ -20,3 +20,9 @@ Rezultat (2024-11 → 2026-11, BTC/ETH/SOL, rizik 0.5%/trade):
 | Proboj otvaranja London/NY sesije | 7.200 | 0% | −12.1% |
 
 Zaključak: nijedan klasični TA ulaz na 5m nema stabilan edge na BTC/ETH/SOL (2024-11 → 2026-11).
+
+## Grid (`grid.py`, `grid2.py`, `grid3.py`), 5m svijeće, fee 0.05%
+- Long-only grid: gubi u padajućem tržištu (DD 40%+).
+- Grid sa smjerom po dnevnom trendu (long/short), samo u 1h rangeu (ER ≤ 0.3), stop 1 nivo ispod/iznad grida, zatvaranje pri okretu dnevnog trenda:
+  20 nivoa × 2% → 2. godina u plusu na svih 9 coina (prosjek +10.9%, max DD 17.9%); 1. godina 6/9 u plusu (prosjek +4.5%, max DD 41% na ADA).
+  `python3 grid3.py SOL,DOGE,XRP,ADA,AVAX,LINK,SUI,BTC,ETH`
