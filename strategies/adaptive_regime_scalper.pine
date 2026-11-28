@@ -4,13 +4,14 @@
 //  - Prepoznaje režim tržišta (TREND / RANGE / HIGH-VOL / DEAD) i bira logiku
 //  - Non-repainting: signali samo na zatvorenoj svijeći, HTF podaci preko [1]
 //    s lookahead_on (standardni ne-repaint obrazac), bez calc_on_every_tick
-//  - Kontrola drawdowna: rizik po tradeu u % equityja, ATR stop, breakeven,
+//  - Količina se NE računa u kodu: koristi se Settings -> Properties -> Order size
+//  - Kontrola drawdowna: ATR stop, breakeven,
 //    trailing, dnevni limit gubitka, pauza nakon niza gubitaka, max DD kill-switch
 //  Preporuka: 1m–15m, BTC/ETH/SOL perpetuals ili spot, uključene provizije.
 // ============================================================================
 strategy("Adaptive Regime Scalper [non-repaint]", shorttitle = "ARS", overlay = true,
      initial_capital = 10000, currency = currency.USDT,
-     default_qty_type = strategy.fixed, default_qty_value = 1,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 10,
      commission_type = strategy.commission.percent, commission_value = 0.05,
      slippage = 2, pyramiding = 0, margin_long = 20, margin_short = 20,
      calc_on_every_tick = false, process_orders_on_close = false,
@@ -43,7 +44,6 @@ useLong    = input.bool(true, "Long", group = grpS)
 useShort   = input.bool(true, "Short", group = grpS)
 
 grpK = "Rizik"
-riskPct    = input.float(0.5, "Rizik po tradeu (% equity)", minval = 0.05, maxval = 5, step = 0.05, group = grpK)
 atrLen     = input.int(14, "ATR dužina", group = grpK)
 minStopPct = input.float(0.4, "Min. stop (% cijene) – štiti od provizija", step = 0.05, group = grpK, tooltip = "Fee u R = 2*provizija / stop%. Uz 0.05% fee i 0.4% stop provizija je ~0.25R.")
 slTrendATR = input.float(1.5, "SL (ATR) – trend", step = 0.1, group = grpK)
@@ -53,7 +53,6 @@ tpRangeR   = input.float(1.2, "TP (R) – range", step = 0.1, group = grpK)
 beAtR      = input.float(1.0, "Breakeven nakon (R)", step = 0.1, group = grpK)
 trailATR   = input.float(1.0, "Trailing (ATR) nakon BE, 0 = isključeno", step = 0.1, group = grpK)
 maxBars    = input.int(60, "Max trajanje tradea (bars), 0 = off", group = grpK)
-maxLevX    = input.float(3.0, "Max notional / equity (leverage cap)", step = 0.5, group = grpK)
 dailyLoss  = input.float(2.0, "Dnevni limit gubitka (%)", step = 0.5, group = grpK)
 lossStreak = input.int(3, "Pauza nakon N uzastopnih gubitaka", minval = 1, group = grpK)
 coolBars   = input.int(30, "Trajanje pauze (bars)", group = grpK)
@@ -137,13 +136,6 @@ dayPnlPct = (strategy.equity - dayStartEq) / dayStartEq * 100
 dayLocked = dayPnlPct <= -dailyLoss
 canTrade  = barstate.isconfirmed and strategy.position_size == 0 and bar_index > cooldownUntil and not dayLocked and inSess and volOk and not na(atr) and not na(htfEma)
 
-// veličina pozicije prema riziku
-calcQty(float stopDist) =>
-    riskCash = strategy.equity * riskPct / 100
-    qRisk    = stopDist > 0 ? riskCash / stopDist : 0.0
-    qCap     = strategy.equity * maxLevX / close
-    math.max(math.min(qRisk, qCap), 0.0)
-
 // ───────────────────────────── Ulazi ─────────────────────────────
 var float entryPx = na
 var float stopPx  = na
@@ -164,9 +156,8 @@ if goLong
     tpPx     := close + riskDist * tpM
     beDone   := false
     entryBar := bar_index
-    q = calcQty(riskDist)
-    if q > 0
-        strategy.entry("L", strategy.long, qty = q, comment = trendLong ? "L-trend" : "L-range")
+    strategy.entry("L", strategy.long, comment = trendLong ? "L-trend" : "L-range")
+    strategy.exit("XL", "L", stop = stopPx, limit = tpPx)   // stop aktivan odmah od prve svijeće
 else if goShort
     slM = trendShort ? slTrendATR : slRangeATR
     tpM = trendShort ? tpTrendR : tpRangeR
@@ -176,9 +167,8 @@ else if goShort
     tpPx     := close - riskDist * tpM
     beDone   := false
     entryBar := bar_index
-    q = calcQty(riskDist)
-    if q > 0
-        strategy.entry("S", strategy.short, qty = q, comment = trendShort ? "S-trend" : "S-range")
+    strategy.entry("S", strategy.short, comment = trendShort ? "S-trend" : "S-range")
+    strategy.exit("XS", "S", stop = stopPx, limit = tpPx)   // stop aktivan odmah od prve svijeće
 
 // ───────────────────────────── Upravljanje pozicijom ─────────────────────────────
 // Sve promjene stopa se rade samo na zatvorenoj svijeći -> deterministično, bez repainta
