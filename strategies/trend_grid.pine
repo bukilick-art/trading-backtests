@@ -8,23 +8,24 @@
 //  - Stop: zatvaranje cijelog grida ako cijena (na zatvorenoj svijeći) probije grid
 //    za N koraka ili ako se dnevni trend okrene
 //  - Non-repainting: odluke samo na zatvorenoj svijeći, HTF podaci sa zadnje ZATVORENE svijeće
-//  - Pionex Signal Bot: Initial capital 100 USDT, Order size 5 USDT (fiksno, NE % of equity),
-//    Pyramiding 20 -> 1 USDT u TV = 1% kapitala bota, 20 nivoa x 5 = 100% bota.
+//  - Pionex Signal Bot: Initial capital 100 USDT, Order size 10 USDT (fiksno, NE % of equity),
+//    Pyramiding 10 -> 1 USDT u TV = 1% kapitala bota, 10 nivoa x 10 = 100% bota.
+//    Preporuka (BTC, 3x): 10 nivoa x 3%.
 //    Leverage se podešava na Pionexu.
 //  Testirano (Python replika, 5m, fee 0.05%, 2024-11 -> 2026-11) na BTC, ETH, SOL,
 //  DOGE, XRP, ADA, AVAX, LINK, SUI. Prošli rezultati ne garantuju buduće.
 // ============================================================================
 strategy("Trend Grid [non-repaint]", shorttitle = "TGrid", overlay = true,
      initial_capital = 100, currency = currency.USDT,
-     default_qty_type = strategy.cash, default_qty_value = 5,
+     default_qty_type = strategy.cash, default_qty_value = 10,
      commission_type = strategy.commission.percent, commission_value = 0.05,
-     slippage = 1, pyramiding = 20, close_entries_rule = "ANY",
+     slippage = 1, pyramiding = 10, close_entries_rule = "ANY",
      margin_long = 100, margin_short = 100,
      calc_on_every_tick = false, process_orders_on_close = false, max_bars_back = 500)
 
 // ───────────────────────────── Inputs (samo osnovno) ─────────────────────────────
-levels    = input.int(20, "Broj nivoa", minval = 2, maxval = 50)
-stepPct   = input.float(2.0, "Razmak između nivoa (%)", minval = 0.2, step = 0.1)
+levels    = input.int(10, "Broj nivoa", minval = 2, maxval = 50)
+stepPct   = input.float(3.0, "Razmak između nivoa (%)", minval = 0.2, step = 0.1)
 allowShort = input.bool(true, "Dozvoli short grid (treba futures)")
 stopSteps = input.int(1, "Stop: koliko koraka ispod/iznad grida", minval = 0, tooltip = "0 = bez stopa")
 
@@ -35,7 +36,7 @@ erMax    = input.float(0.30, "Max ER za paljenje grida", step = 0.05, group = gr
 trendTf  = input.timeframe("D", "Trend timeframe", group = grpA)
 trendLen = input.int(50, "Trend EMA", group = grpA)
 flipExit = input.bool(true, "Zatvori grid kad se trend okrene", group = grpA)
-pauseOn  = input.bool(true, "Pauziraj NOVE nivoe dok je 1h u jakom trendu protiv grida", group = grpA, tooltip = "Otvoreni nivoi ostaju i zatvaraju se na svom cilju; samo se ne otvaraju novi.")
+pauseOn  = input.bool(false, "Pauziraj NOVE nivoe dok je 1h u jakom trendu protiv grida", group = grpA, tooltip = "Otvoreni nivoi ostaju i zatvaraju se na svom cilju; samo se ne otvaraju novi.")
 pauseER  = input.float(0.40, "Pauza: ER prag (1h)", step = 0.05, group = grpA)
 
 step = stepPct / 100
