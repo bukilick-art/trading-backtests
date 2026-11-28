@@ -4,6 +4,7 @@
 //  - Grid na 5m grafu. Smjer po DNEVNOM trendu: uzlazni = long grid, silazni = short grid
 //  - Grid se pali samo kad je 1h tržište u RANGEU (Efficiency Ratio nizak)
 //  - Svaki nivo: kupi na nivou, prodaj jedan korak iznad (short: obrnuto)
+//  - Pauza: dok je 1h u jakom trendu PROTIV grida ne otvaraju se novi nivoi
 //  - Stop: zatvaranje cijelog grida ako cijena (na zatvorenoj svijeći) probije grid
 //    za N koraka ili ako se dnevni trend okrene
 //  - Non-repainting: odluke samo na zatvorenoj svijeći, HTF podaci sa zadnje ZATVORENE svijeće
@@ -34,6 +35,8 @@ erMax    = input.float(0.30, "Max ER za paljenje grida", step = 0.05, group = gr
 trendTf  = input.timeframe("D", "Trend timeframe", group = grpA)
 trendLen = input.int(50, "Trend EMA", group = grpA)
 flipExit = input.bool(true, "Zatvori grid kad se trend okrene", group = grpA)
+pauseOn  = input.bool(true, "Pauziraj NOVE nivoe dok je 1h u jakom trendu protiv grida", group = grpA, tooltip = "Otvoreni nivoi ostaju i zatvaraju se na svom cilju; samo se ne otvaraju novi.")
+pauseER  = input.float(0.40, "Pauza: ER prag (1h)", step = 0.05, group = grpA)
 
 step = stepPct / 100
 
@@ -43,6 +46,7 @@ erCalc() =>
     no = math.sum(math.abs(close - close[1]), erLen)
     no > 0 ? ch / no : 1.0
 erH = request.security(syminfo.tickerid, rangeTf, erCalc()[1], lookahead = barmerge.lookahead_on)
+erDir = request.security(syminfo.tickerid, rangeTf, math.sign(close - close[erLen])[1], lookahead = barmerge.lookahead_on)
 
 trendCalc() =>
     e = ta.ema(close, trendLen)
@@ -54,6 +58,7 @@ tDir = request.security(syminfo.tickerid, trendTf, trendCalc()[1], lookahead = b
 var bool  active = false
 var float center = na
 var int   gDir   = 0
+var bool  paused = false
 var array<float> lev = array.new<float>(50, na)
 
 lvlId(int k) => "G" + str.tostring(k)
@@ -94,13 +99,16 @@ if barstate.isconfirmed
             center := close
             for k = 0 to levels - 1
                 array.set(lev, k, center * (1 - step * (k + 1) * gDir))
-    // 3) nalozi po nivoima
+    // 3) nalozi po nivoima (pauza: jak 1h pokret PROTIV grida -> bez novih nivoa)
+    paused := active and pauseOn and erH > pauseER and erDir == -gDir
     if active
         for k = 0 to levels - 1
             lp = array.get(lev, k)
             if array.get(held, k)
                 tgt = lp * (1 + step * gDir)
                 strategy.exit("X" + str.tostring(k), lvlId(k), limit = tgt, comment = gDir == 1 ? "Grid sell" : "Grid cover")
+            else if paused
+                strategy.cancel(lvlId(k))
             else
                 strategy.entry(lvlId(k), gDir == 1 ? strategy.long : strategy.short, limit = lp, comment = gDir == 1 ? "Grid buy" : "Grid short")
 
@@ -110,4 +118,4 @@ gBot = active ? (gDir == 1 ? array.get(lev, levels - 1) : center) : na
 plot(gTop, "Grid gornja granica", color.new(color.teal, 0), 1, plot.style_linebr)
 plot(gBot, "Grid donja granica", color.new(color.red, 0), 1, plot.style_linebr)
 plot(active ? center : na, "Centar", color.new(color.gray, 40), 1, plot.style_linebr)
-bgcolor(active ? (gDir == 1 ? color.new(color.green, 93) : color.new(color.red, 93)) : na, title = "Grid aktivan (zeleno = long, crveno = short)")
+bgcolor(active ? (paused ? color.new(color.orange, 85) : gDir == 1 ? color.new(color.green, 93) : color.new(color.red, 93)) : na, title = "Grid aktivan (zeleno = long, crveno = short, narandžasto = pauza)")
