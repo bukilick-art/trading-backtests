@@ -7,17 +7,18 @@
 //  - Stop: zatvaranje cijelog grida ako cijena (na zatvorenoj svijeći) probije grid
 //    za N koraka ili ako se dnevni trend okrene
 //  - Non-repainting: odluke samo na zatvorenoj svijeći, HTF podaci sa zadnje ZATVORENE svijeće
-//  - Količina NIJE u kodu: Settings -> Properties -> Order size (po jednom nivou)
-//    i podešavanje iznosa u Pionex Signal Botu.
+//  - Pionex Signal Bot: Initial capital 100 USDT, Order size 5 USDT (fiksno, NE % of equity),
+//    Pyramiding 20 -> 1 USDT u TV = 1% kapitala bota, 20 nivoa x 5 = 100% bota.
+//    Leverage se podešava na Pionexu.
 //  Testirano (Python replika, 5m, fee 0.05%, 2024-11 -> 2026-11) na BTC, ETH, SOL,
 //  DOGE, XRP, ADA, AVAX, LINK, SUI. Prošli rezultati ne garantuju buduće.
 // ============================================================================
 strategy("Trend Grid [non-repaint]", shorttitle = "TGrid", overlay = true,
-     initial_capital = 10000, currency = currency.USDT,
-     default_qty_type = strategy.percent_of_equity, default_qty_value = 5,
+     initial_capital = 100, currency = currency.USDT,
+     default_qty_type = strategy.cash, default_qty_value = 5,
      commission_type = strategy.commission.percent, commission_value = 0.05,
-     slippage = 1, pyramiding = 100, close_entries_rule = "ANY",
-     margin_long = 50, margin_short = 50,
+     slippage = 1, pyramiding = 20, close_entries_rule = "ANY",
+     margin_long = 100, margin_short = 100,
      calc_on_every_tick = false, process_orders_on_close = false, max_bars_back = 500)
 
 // ───────────────────────────── Inputs (samo osnovno) ─────────────────────────────
