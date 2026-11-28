@@ -1,0 +1,227 @@
+//@version=6
+// ============================================================================
+//  Adaptive Regime Scalper (ARS) — crypto scalping strategy
+//  - Prepoznaje režim tržišta (TREND / RANGE / HIGH-VOL / DEAD) i bira logiku
+//  - Non-repainting: signali samo na zatvorenoj svijeći, HTF podaci preko [1]
+//    s lookahead_on (standardni ne-repaint obrazac), bez calc_on_every_tick
+//  - Kontrola drawdowna: rizik po tradeu u % equityja, ATR stop, breakeven,
+//    trailing, dnevni limit gubitka, pauza nakon niza gubitaka, max DD kill-switch
+//  Preporuka: 1m–15m, BTC/ETH/SOL perpetuals ili spot, uključene provizije.
+// ============================================================================
+strategy("Adaptive Regime Scalper [non-repaint]", shorttitle = "ARS", overlay = true,
+     initial_capital = 10000, currency = currency.USDT,
+     default_qty_type = strategy.fixed, default_qty_value = 1,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0, margin_long = 20, margin_short = 20,
+     calc_on_every_tick = false, process_orders_on_close = false,
+     max_bars_back = 500)
+
+// ───────────────────────────── Inputs ─────────────────────────────
+grpR = "Režim"
+htfTf      = input.timeframe("60", "HTF trend timeframe", group = grpR)
+htfLen     = input.int(50, "HTF EMA", minval = 5, group = grpR)
+erLen      = input.int(20, "Efficiency Ratio dužina", minval = 5, group = grpR)
+erTrend    = input.float(0.35, "ER prag za TREND", step = 0.05, group = grpR)
+erRange    = input.float(0.20, "ER prag za RANGE", step = 0.05, group = grpR)
+adxLen     = input.int(14, "ADX dužina", group = grpR)
+adxTrend   = input.float(22, "ADX prag trenda", group = grpR)
+volLook    = input.int(200, "ATR percentil lookback", minval = 50, group = grpR)
+volHiPct   = input.float(90, "Previsoka volatilnost (percentil)", group = grpR)
+volLoPct   = input.float(10, "Premala volatilnost (percentil)", group = grpR)
+
+grpS = "Signali"
+emaFast    = input.int(9,  "EMA brza", group = grpS)
+emaSlow    = input.int(21, "EMA spora", group = grpS)
+emaBase    = input.int(100, "EMA bazna", group = grpS)
+rsiLen     = input.int(7, "RSI dužina", group = grpS)
+bbLen      = input.int(20, "BB dužina", group = grpS)
+bbMult     = input.float(2.0, "BB multiplikator", step = 0.1, group = grpS)
+rsiOS      = input.float(30, "RSI oversold (range)", group = grpS)
+rsiOB      = input.float(70, "RSI overbought (range)", group = grpS)
+volFilter  = input.bool(true, "Volumen filter (vol > SMA)", group = grpS)
+useLong    = input.bool(true, "Long", group = grpS)
+useShort   = input.bool(true, "Short", group = grpS)
+
+grpK = "Rizik"
+riskPct    = input.float(0.5, "Rizik po tradeu (% equity)", minval = 0.05, maxval = 5, step = 0.05, group = grpK)
+atrLen     = input.int(14, "ATR dužina", group = grpK)
+minStopPct = input.float(0.4, "Min. stop (% cijene) – štiti od provizija", step = 0.05, group = grpK, tooltip = "Fee u R = 2*provizija / stop%. Uz 0.05% fee i 0.4% stop provizija je ~0.25R.")
+slTrendATR = input.float(1.5, "SL (ATR) – trend", step = 0.1, group = grpK)
+tpTrendR   = input.float(2.0, "TP (R) – trend", step = 0.1, group = grpK)
+slRangeATR = input.float(1.2, "SL (ATR) – range", step = 0.1, group = grpK)
+tpRangeR   = input.float(1.2, "TP (R) – range", step = 0.1, group = grpK)
+beAtR      = input.float(1.0, "Breakeven nakon (R)", step = 0.1, group = grpK)
+trailATR   = input.float(1.0, "Trailing (ATR) nakon BE, 0 = isključeno", step = 0.1, group = grpK)
+maxBars    = input.int(60, "Max trajanje tradea (bars), 0 = off", group = grpK)
+maxLevX    = input.float(3.0, "Max notional / equity (leverage cap)", step = 0.5, group = grpK)
+dailyLoss  = input.float(2.0, "Dnevni limit gubitka (%)", step = 0.5, group = grpK)
+lossStreak = input.int(3, "Pauza nakon N uzastopnih gubitaka", minval = 1, group = grpK)
+coolBars   = input.int(30, "Trajanje pauze (bars)", group = grpK)
+maxDDpct   = input.float(15, "Kill-switch max drawdown (%)", group = grpK)
+
+grpT = "Sesija"
+useSess    = input.bool(false, "Trguj samo u sesiji", group = grpT)
+sess       = input.session("0700-2100", "Sesija (UTC)", group = grpT)
+
+// Kill-switch ugrađen u broker emulator
+strategy.risk.max_drawdown(maxDDpct, strategy.percent_of_equity)
+
+// ───────────────────────────── HTF (non-repainting) ─────────────────────────────
+// [1] + lookahead_on = vrijednost ZADNJE ZATVORENE HTF svijeće, bez gledanja u budućnost
+htfEma   = request.security(syminfo.tickerid, htfTf, ta.ema(close, htfLen)[1], lookahead = barmerge.lookahead_on)
+htfClose = request.security(syminfo.tickerid, htfTf, close[1], lookahead = barmerge.lookahead_on)
+htfSlope = request.security(syminfo.tickerid, htfTf, (ta.ema(close, htfLen) - ta.ema(close, htfLen)[3])[1], lookahead = barmerge.lookahead_on)
+htfBull  = htfClose > htfEma and htfSlope > 0
+htfBear  = htfClose < htfEma and htfSlope < 0
+
+// ───────────────────────────── Indikatori ─────────────────────────────
+atr   = ta.atr(atrLen)
+eF    = ta.ema(close, emaFast)
+eS    = ta.ema(close, emaSlow)
+eB    = ta.ema(close, emaBase)
+rsi   = ta.rsi(close, rsiLen)
+[bbM, bbU, bbL] = ta.bb(close, bbLen, bbMult)
+[diP, diM, adx] = ta.dmi(adxLen, adxLen)
+
+// Kaufman Efficiency Ratio: 1 = čisti trend, 0 = šum
+change = math.abs(close - close[erLen])
+noise  = math.sum(math.abs(close - close[1]), erLen)
+er     = noise > 0 ? change / noise : 0.0
+
+atrPct  = ta.percentrank(atr / close, volLook)
+volSma  = ta.sma(volume, 20)
+volOk   = not volFilter or volume > volSma
+inSess  = not useSess or not na(time(timeframe.period, sess, "UTC"))
+
+// ───────────────────────────── Režim ─────────────────────────────
+// 0 = DEAD (premala vol), 1 = RANGE, 2 = TREND, 3 = HIGH-VOL (ne trgujemo), -1 = neodređeno
+isHiVol = atrPct > volHiPct
+isDead  = atrPct < volLoPct
+isTrend = er >= erTrend and adx >= adxTrend
+isRange = er <= erRange and adx < adxTrend
+regime  = isHiVol ? 3 : isDead ? 0 : isTrend ? 2 : isRange ? 1 : -1
+
+// ───────────────────────────── Signali ─────────────────────────────
+// TREND: pullback na EMA brzu/sporu u smjeru HTF i baznog trenda, RSI se okreće
+// (low dotakne brzu EMA, svijeća zatvori iznad nje u smjeru trenda)
+trendLong  = regime == 2 and htfBull and eF > eS and close > eB and low <= eF and close > eF and close > open and rsi > 50 and diP > diM
+trendShort = regime == 2 and htfBear and eF < eS and close < eB and high >= eF and close < eF and close < open and rsi < 50 and diM > diP
+
+// RANGE: mean reversion – povratak u BB nakon ekstremnog RSI, ne protiv jakog HTF trenda
+// (wick probije bandu, zatvaranje natrag unutra + RSI ekstrem u zadnje 3 svijeće)
+rsiLo3 = ta.lowest(rsi, 3)
+rsiHi3 = ta.highest(rsi, 3)
+rangeLong  = regime == 1 and not htfBear and low < bbL and close > bbL and rsiLo3 < rsiOS and close > open
+rangeShort = regime == 1 and not htfBull and high > bbU and close < bbU and rsiHi3 > rsiOB and close < open
+
+// ───────────────────────────── Risk management state ─────────────────────────────
+var float dayStartEq = strategy.initial_capital
+var int   cooldownUntil = 0
+var int   lastClosed = 0
+var int   streak = 0
+
+newDay = ta.change(time("D")) != 0
+if newDay
+    dayStartEq := strategy.equity
+
+// broj uzastopnih gubitaka
+if strategy.closedtrades > lastClosed
+    for i = lastClosed to strategy.closedtrades - 1
+        streak := strategy.closedtrades.profit(i) < 0 ? streak + 1 : 0
+    lastClosed := strategy.closedtrades
+    if streak >= lossStreak
+        cooldownUntil := bar_index + coolBars
+        streak := 0
+
+dayPnlPct = (strategy.equity - dayStartEq) / dayStartEq * 100
+dayLocked = dayPnlPct <= -dailyLoss
+canTrade  = barstate.isconfirmed and strategy.position_size == 0 and bar_index > cooldownUntil and not dayLocked and inSess and volOk and not na(atr) and not na(htfEma)
+
+// veličina pozicije prema riziku
+calcQty(float stopDist) =>
+    riskCash = strategy.equity * riskPct / 100
+    qRisk    = stopDist > 0 ? riskCash / stopDist : 0.0
+    qCap     = strategy.equity * maxLevX / close
+    math.max(math.min(qRisk, qCap), 0.0)
+
+// ───────────────────────────── Ulazi ─────────────────────────────
+var float entryPx = na
+var float stopPx  = na
+var float tpPx    = na
+var float riskDist = na
+var bool  beDone  = false
+var int   entryBar = na
+
+goLong  = canTrade and useLong  and (trendLong or rangeLong)
+goShort = canTrade and useShort and (trendShort or rangeShort)
+
+if goLong
+    slM = trendLong ? slTrendATR : slRangeATR
+    tpM = trendLong ? tpTrendR : tpRangeR
+    riskDist := math.max(atr * slM, close * minStopPct / 100)
+    entryPx  := close
+    stopPx   := close - riskDist
+    tpPx     := close + riskDist * tpM
+    beDone   := false
+    entryBar := bar_index
+    q = calcQty(riskDist)
+    if q > 0
+        strategy.entry("L", strategy.long, qty = q, comment = trendLong ? "L-trend" : "L-range")
+else if goShort
+    slM = trendShort ? slTrendATR : slRangeATR
+    tpM = trendShort ? tpTrendR : tpRangeR
+    riskDist := math.max(atr * slM, close * minStopPct / 100)
+    entryPx  := close
+    stopPx   := close + riskDist
+    tpPx     := close - riskDist * tpM
+    beDone   := false
+    entryBar := bar_index
+    q = calcQty(riskDist)
+    if q > 0
+        strategy.entry("S", strategy.short, qty = q, comment = trendShort ? "S-trend" : "S-range")
+
+// ───────────────────────────── Upravljanje pozicijom ─────────────────────────────
+// Sve promjene stopa se rade samo na zatvorenoj svijeći -> deterministično, bez repainta
+if barstate.isconfirmed and strategy.position_size > 0
+    if not beDone and high - entryPx >= riskDist * beAtR
+        stopPx := math.max(stopPx, entryPx + atr * 0.1)
+        beDone := true
+    if beDone and trailATR > 0
+        stopPx := math.max(stopPx, close - atr * trailATR)
+if barstate.isconfirmed and strategy.position_size < 0
+    if not beDone and entryPx - low >= riskDist * beAtR
+        stopPx := math.min(stopPx, entryPx - atr * 0.1)
+        beDone := true
+    if beDone and trailATR > 0
+        stopPx := math.min(stopPx, close + atr * trailATR)
+
+if strategy.position_size > 0
+    strategy.exit("XL", "L", stop = stopPx, limit = tpPx)
+if strategy.position_size < 0
+    strategy.exit("XS", "S", stop = stopPx, limit = tpPx)
+
+// time stop + izlaz kad režim prijeđe u HIGH-VOL protiv pozicije
+if barstate.isconfirmed and strategy.position_size != 0
+    tooLong = maxBars > 0 and bar_index - entryBar >= maxBars
+    if tooLong
+        strategy.close_all(comment = "time")
+    else if strategy.position_size > 0 and htfBear
+        strategy.close("L", comment = "HTF flip")
+    else if strategy.position_size < 0 and htfBull
+        strategy.close("S", comment = "HTF flip")
+
+// ───────────────────────────── Vizualizacija ─────────────────────────────
+regCol = regime == 2 ? color.new(color.teal, 90) : regime == 1 ? color.new(color.orange, 92) : regime == 3 ? color.new(color.red, 90) : regime == 0 ? color.new(color.gray, 94) : na
+bgcolor(regCol, title = "Režim")
+plot(eF, "EMA brza", color.new(color.aqua, 0))
+plot(eS, "EMA spora", color.new(color.blue, 0))
+plot(eB, "EMA bazna", color.new(color.purple, 0), 2)
+plot(htfEma, "HTF EMA", color.new(color.yellow, 0), 2, plot.style_stepline)
+plot(strategy.position_size != 0 ? stopPx : na, "Stop", color.red, 1, plot.style_linebr)
+plot(strategy.position_size != 0 ? tpPx : na, "TP", color.lime, 1, plot.style_linebr)
+
+// Alerti (samo na zatvorenoj svijeći) – u TV: Create Alert -> "alert() function calls only"
+if goLong
+    alert("ARS LONG " + syminfo.ticker + " @ " + str.tostring(close), alert.freq_once_per_bar_close)
+if goShort
+    alert("ARS SHORT " + syminfo.ticker + " @ " + str.tostring(close), alert.freq_once_per_bar_close)
