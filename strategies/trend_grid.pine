@@ -4,28 +4,29 @@
 //  - Grid na 5m grafu. Smjer po DNEVNOM trendu: uzlazni = long grid, silazni = short grid
 //  - Grid se pali samo kad je 1h tržište u RANGEU (Efficiency Ratio nizak)
 //  - Svaki nivo: kupi na nivou, prodaj jedan korak iznad (short: obrnuto)
-//  - Pauza: dok je 1h u jakom trendu PROTIV grida ne otvaraju se novi nivoi
+//  - Pauza: dok je 1h u jakom trendu PROTIV grida ne otvaraju se novi nivoi (opcija)
+//  - Zaštita od naglog dumpa/pumpa: pokret > 3×ATR za 30 min protiv grida -> 60 min bez novih nivoa
 //  - Stop: zatvaranje cijelog grida ako cijena (na zatvorenoj svijeći) probije grid
 //    za N koraka ili ako se dnevni trend okrene
 //  - Non-repainting: odluke samo na zatvorenoj svijeći, HTF podaci sa zadnje ZATVORENE svijeće
-//  - Pionex Signal Bot: Initial capital 100 USDT, Order size 10 USDT (fiksno, NE % of equity),
-//    Pyramiding 10 -> 1 USDT u TV = 1% kapitala bota, 10 nivoa x 10 = 100% bota.
-//    Preporuka (BTC, 3x): 10 nivoa x 3%.
+//  - Pionex Signal Bot: Initial capital 100 USDT, Order size 6.6 USDT (fiksno, NE % of equity),
+//    Pyramiding 15 -> 1 USDT u TV = 1% kapitala bota, 15 nivoa x 6.6 = 99% bota.
+//    Preporuka: BTC, 15 nivoa x 2%, 3x na Pionexu. Graf 5m.
 //    Leverage se podešava na Pionexu.
 //  Testirano (Python replika, 5m, fee 0.05%, 2024-11 -> 2026-11) na BTC, ETH, SOL,
 //  DOGE, XRP, ADA, AVAX, LINK, SUI. Prošli rezultati ne garantuju buduće.
 // ============================================================================
 strategy("Trend Grid [non-repaint]", shorttitle = "TGrid", overlay = true,
      initial_capital = 100, currency = currency.USDT,
-     default_qty_type = strategy.cash, default_qty_value = 10,
+     default_qty_type = strategy.cash, default_qty_value = 6.6,
      commission_type = strategy.commission.percent, commission_value = 0.05,
-     slippage = 1, pyramiding = 10, close_entries_rule = "ANY",
+     slippage = 1, pyramiding = 15, close_entries_rule = "ANY",
      margin_long = 100, margin_short = 100,
      calc_on_every_tick = false, process_orders_on_close = false, max_bars_back = 500)
 
 // ───────────────────────────── Inputs (samo osnovno) ─────────────────────────────
-levels    = input.int(10, "Broj nivoa", minval = 2, maxval = 50)
-stepPct   = input.float(3.0, "Razmak između nivoa (%)", minval = 0.2, step = 0.1)
+levels    = input.int(15, "Broj nivoa", minval = 2, maxval = 50)
+stepPct   = input.float(2.0, "Razmak između nivoa (%)", minval = 0.2, step = 0.1)
 allowShort = input.bool(true, "Dozvoli short grid (treba futures)")
 stopSteps = input.int(1, "Stop: koliko koraka ispod/iznad grida", minval = 0, tooltip = "0 = bez stopa")
 
@@ -39,7 +40,17 @@ flipExit = input.bool(true, "Zatvori grid kad se trend okrene", group = grpA)
 pauseOn  = input.bool(false, "Pauziraj NOVE nivoe dok je 1h u jakom trendu protiv grida", group = grpA, tooltip = "Otvoreni nivoi ostaju i zatvaraju se na svom cilju; samo se ne otvaraju novi.")
 pauseER  = input.float(0.40, "Pauza: ER prag (1h)", step = 0.05, group = grpA)
 
+grpS = "Zaštita od naglog dumpa/pumpa (whale wick)"
+spikeOn  = input.bool(true, "Uključi zaštitu", group = grpS, tooltip = "Ako cijena u kratkom roku ode naglo PROTIV grida, otkaži nove naloge i pauziraj. Otvoreni nivoi ostaju.")
+spikeATR = input.float(3.0, "Prag: pokret veći od X × ATR", step = 0.5, group = grpS)
+spikeMin = input.int(30, "Prozor (minuta)", minval = 1, group = grpS)
+coolMin  = input.int(60, "Pauza nakon naglog pokreta (minuta)", minval = 1, group = grpS)
+
 step = stepPct / 100
+tfMin     = timeframe.in_seconds() / 60
+spikeBars = math.max(1, int(math.round(spikeMin / tfMin)))
+coolBars  = math.max(1, int(math.round(coolMin / tfMin)))
+atr5      = ta.atr(14)
 
 // ───────────────────────────── HTF (non-repainting) ─────────────────────────────
 erCalc() =>
@@ -60,6 +71,7 @@ var bool  active = false
 var float center = na
 var int   gDir   = 0
 var bool  paused = false
+var int   spikeUntil = -1
 var array<float> lev = array.new<float>(50, na)
 
 lvlId(int k) => "G" + str.tostring(k)
@@ -101,7 +113,10 @@ if barstate.isconfirmed
             for k = 0 to levels - 1
                 array.set(lev, k, center * (1 - step * (k + 1) * gDir))
     // 3) nalozi po nivoima (pauza: jak 1h pokret PROTIV grida -> bez novih nivoa)
-    paused := active and pauseOn and erH > pauseER and erDir == -gDir
+    mv = close - close[spikeBars]
+    if active and spikeOn and ((gDir == 1 and -mv > spikeATR * atr5) or (gDir == -1 and mv > spikeATR * atr5))
+        spikeUntil := bar_index + coolBars
+    paused := active and ((pauseOn and erH > pauseER and erDir == -gDir) or bar_index < spikeUntil)
     if active
         for k = 0 to levels - 1
             lp = array.get(lev, k)
