@@ -8,7 +8,8 @@
 //  - Zaštita od naglog dumpa/pumpa: pokret > 3×ATR za 30 min protiv grida -> 60 min bez novih nivoa
 //  - Stop: zatvaranje cijelog grida ako cijena (na zatvorenoj svijeći) probije grid
 //    za N koraka ili ako se dnevni trend okrene
-//  - Non-repainting: odluke samo na zatvorenoj svijeći, HTF podaci sa zadnje ZATVORENE svijeće
+//  - Non-repainting: odluke samo na zatvorenoj svijeći (barstate.isconfirmed), HTF podaci sa zadnje
+//    ZATVORENE svijeće. calc_on_every_tick = true samo da se limit nalozi pune odmah (ne na kraju svijeće).
 //  - Pionex Signal Bot: Initial capital 100 USDT, Order size 6.6 USDT (fiksno, NE % of equity),
 //    Pyramiding 15 -> 1 USDT u TV = 1% kapitala bota, 15 nivoa x 6.6 = 99% bota.
 //    Preporuka: BTC, 15 nivoa x 2%, 3x na Pionexu. Graf 5m.
@@ -22,7 +23,7 @@ strategy("Trend Grid [non-repaint]", shorttitle = "TGrid", overlay = true,
      commission_type = strategy.commission.percent, commission_value = 0.05,
      slippage = 1, pyramiding = 15, close_entries_rule = "ANY",
      margin_long = 100, margin_short = 100,
-     calc_on_every_tick = false, process_orders_on_close = false, max_bars_back = 500)
+     calc_on_every_tick = true, process_orders_on_close = false, max_bars_back = 500)
 
 // ───────────────────────────── Inputs (samo osnovno) ─────────────────────────────
 levels    = input.int(15, "Broj nivoa", minval = 2, maxval = 50)
