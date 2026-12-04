@@ -6,6 +6,7 @@
 //    s lookahead_on (standardni ne-repaint obrazac), bez calc_on_every_tick
 //  - Količina se NE računa u kodu: koristi se Settings -> Properties -> Order size
 //  - Kontrola drawdowna: ATR stop, breakeven,
+//    trailing (opcionalno bez fiksnog TP da pokupi cijeli trend),
 //    trailing, dnevni limit gubitka, pauza nakon niza gubitaka, max DD kill-switch
 //  Preporuka: 1m–15m, BTC/ETH/SOL perpetuals ili spot, uključene provizije.
 // ============================================================================
@@ -52,6 +53,8 @@ slRangeATR = input.float(1.2, "SL (ATR) – range", step = 0.1, group = grpK)
 tpRangeR   = input.float(1.2, "TP (R) – range", step = 0.1, group = grpK)
 beAtR      = input.float(1.0, "Breakeven nakon (R)", step = 0.1, group = grpK)
 trailATR   = input.float(1.0, "Trailing (ATR) nakon BE, 0 = isključeno", step = 0.1, group = grpK)
+useTPtrend = input.bool(true, "Fiksni TP za TREND tradeove", group = grpK, tooltip = "Isključi da trend trade ne zatvara fiksni TP, nego ga vodi trailing stop dok trend traje (treba Trailing > 0).")
+useTPrange = input.bool(true, "Fiksni TP za RANGE tradeove", group = grpK)
 maxBars    = input.int(60, "Max trajanje tradea (bars), 0 = off", group = grpK)
 dailyLoss  = input.float(2.0, "Dnevni limit gubitka (%)", step = 0.5, group = grpK)
 lossStreak = input.int(3, "Pauza nakon N uzastopnih gubitaka", minval = 1, group = grpK)
@@ -153,7 +156,7 @@ if goLong
     riskDist := math.max(atr * slM, close * minStopPct / 100)
     entryPx  := close
     stopPx   := close - riskDist
-    tpPx     := close + riskDist * tpM
+    tpPx     := (trendLong ? useTPtrend : useTPrange) ? close + riskDist * tpM : na
     beDone   := false
     entryBar := bar_index
     strategy.entry("L", strategy.long, comment = trendLong ? "L-trend" : "L-range")
@@ -164,7 +167,7 @@ else if goShort
     riskDist := math.max(atr * slM, close * minStopPct / 100)
     entryPx  := close
     stopPx   := close + riskDist
-    tpPx     := close - riskDist * tpM
+    tpPx     := (trendShort ? useTPtrend : useTPrange) ? close - riskDist * tpM : na
     beDone   := false
     entryBar := bar_index
     strategy.entry("S", strategy.short, comment = trendShort ? "S-trend" : "S-range")
