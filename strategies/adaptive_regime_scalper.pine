@@ -7,7 +7,7 @@
 //  - Količina se NE računa u kodu: koristi se Settings -> Properties -> Order size
 //  - Kontrola drawdowna: ATR stop, breakeven,
 //    trailing (opcionalno bez fiksnog TP da pokupi cijeli trend),
-//    trailing, dnevni limit gubitka, pauza nakon niza gubitaka, max DD kill-switch
+//    dnevni limit gubitka, pauza nakon niza gubitaka, max DD kill-switch
 //  Preporuka: 1m–15m, BTC/ETH/SOL perpetuals ili spot, uključene provizije.
 // ============================================================================
 strategy("Adaptive Regime Scalper [non-repaint]", shorttitle = "ARS", overlay = true,
