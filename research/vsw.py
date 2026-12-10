@@ -58,7 +58,7 @@ def signals(df):
     return o,h,l,c,atr,sig,day
 
 SPL=pd.Timestamp("2025-11-28")
-for s in sys.argv[1].split(","):
+for s in (sys.argv[1].split(",") if __name__=="__main__" else []):
     tf=5
     if ":" in s: s,tf=s.split(":"); tf=int(tf)
     if tf==5: df=load(s,"5min")

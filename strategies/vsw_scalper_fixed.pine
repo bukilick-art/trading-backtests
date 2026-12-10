@@ -1,0 +1,128 @@
+//@version=6
+// VSW Scalper v6 — ISPRAVLJENA verzija
+// Ispravke u odnosu na original:
+//  1) VWAP reset period (D/W) sada stvarno radi (ta.vwap sa anchor-om)
+//  2) Stop i TP se postavljaju ODMAH sa ulaznim nalogom (prva svijeća više nije bez zaštite)
+//  3) Time-stop se broji od svijeće ulaza
+//  4) Uklonjen nekorišten kod (vwapAnchorTime, currentDdPct)
+// NAPOMENA: testirano na 2 godine (BTC/ETH/SOL, 5m) — ni originalne ni 1.458 drugih kombinacija
+// postavki nisu bile profitabilne nakon provizije. Ispravke čine backtest tačnijim, ne profitabilnijim.
+strategy(
+     title = "VWAP Sweep & Volume Shock Scalper [Non-Repainting, fixed]",
+     shorttitle = "VSW Scalper v6 fix",
+     overlay = true,
+     initial_capital = 10000,
+     default_qty_type = strategy.percent_of_equity,
+     default_qty_value = 15,
+     commission_type = strategy.commission.percent,
+     commission_value = 0.05,
+     slippage = 2,
+     process_orders_on_close = false,
+     calc_on_every_tick = false
+ )
+
+// ==========================================
+// 1. INPUTI
+// ==========================================
+grp_flow = "Likvidnost, VWAP i Volumen"
+vwapAnchor   = input.string("D", "VWAP reset period", options = ["D", "W"], group = grp_flow)
+volLookback  = input.int(30, "Volumen Z-Score period", minval = 10, maxval = 200, group = grp_flow)
+minVolZ      = input.float(1.5, "Min. Volume Z-Score (šok volumena)", minval = 0.5, step = 0.1, group = grp_flow)
+devLen       = input.int(20, "Period opsega odstupanja", minval = 5, maxval = 100, group = grp_flow)
+devMult      = input.float(2.0, "Multiplikator odstupanja (ekstrem)", minval = 1.0, step = 0.1, group = grp_flow)
+
+grp_exec = "Logika skeniranja i izlaz"
+atrLen        = input.int(14, "ATR dužina", minval = 5, group = grp_exec)
+slMult        = input.float(1.1, "Stop Loss (x ATR)", minval = 0.3, step = 0.1, group = grp_exec)
+tpMult        = input.float(1.8, "Take Profit (x ATR)", minval = 0.5, step = 0.1, group = grp_exec)
+maxBarsInPos  = input.int(18, "Maks. svijeća u poziciji (time-stop)", minval = 3, maxval = 200, group = grp_exec)
+cooldownBars  = input.int(6, "Cooldown svijeća nakon gubitka", minval = 0, maxval = 100, group = grp_exec)
+maxDailyDdPct = input.float(1.5, "Maks. dnevni drawdown (%)", minval = 0.2, maxval = 15.0, step = 0.1, group = grp_exec)
+
+// ==========================================
+// 2. VWAP, VOLUME Z-SCORE I EKSTREMI OPSEGA
+// ==========================================
+vwapVal = ta.vwap(hlc3, timeframe.change(vwapAnchor))   // ISPRAVKA 1: anchor se stvarno koristi
+
+volMean  = ta.sma(volume, volLookback)
+volStd   = ta.stdev(volume, volLookback)
+volZ     = volStd > 0 ? (volume - volMean) / volStd : 0.0
+volShock = volZ >= minVolZ and volume > 0
+
+basis     = ta.sma(close, devLen)
+devRange  = ta.stdev(close, devLen) * devMult
+upperBand = basis + devRange
+lowerBand = basis - devRange
+atrVal    = ta.atr(atrLen)
+
+// ==========================================
+// 3. COOLDOWN I DNEVNI DRAWDOWN LIMIT
+// ==========================================
+newDay = ta.change(time("D")) != 0
+var float dayPeakEquity = strategy.equity
+var int lastLossBar = -999999
+
+if newDay
+    dayPeakEquity := strategy.equity
+if strategy.equity > dayPeakEquity
+    dayPeakEquity := strategy.equity
+
+if strategy.closedtrades > strategy.closedtrades[1]
+    if strategy.closedtrades.profit(strategy.closedtrades - 1) < 0
+        lastLossBar := bar_index
+
+bool ddOk       = ((dayPeakEquity - strategy.equity) / math.max(dayPeakEquity, 1.0)) * 100.0 < maxDailyDdPct
+bool cooldownOk = (bar_index - lastLossBar) > cooldownBars
+
+// ==========================================
+// 4. NON-REPAINTING SWEEP SIGNALI
+// ==========================================
+bool sweptLower = (low[1] < lowerBand[1]) and (close > lowerBand) and (close > open) and (close > vwapVal or close > basis)
+bool sweptUpper = (high[1] > upperBand[1]) and (close < upperBand) and (close < open) and (close < vwapVal or close < basis)
+
+bool confirmed  = barstate.isconfirmed
+bool longEntry  = confirmed and ddOk and cooldownOk and volShock and sweptLower and strategy.position_size == 0
+bool shortEntry = confirmed and ddOk and cooldownOk and volShock and sweptUpper and strategy.position_size == 0
+
+// ==========================================
+// 5. ULAZI, IZLAZI I TIME-STOP
+// ==========================================
+var float slDist = na
+var float tpDist = na
+var int   entryBarIndex = na
+
+if longEntry
+    slDist := atrVal * slMult
+    tpDist := atrVal * tpMult
+    entryBarIndex := bar_index
+    strategy.entry("Sweep Long", strategy.long)
+    // ISPRAVKA 2: zaštita odmah (referenca = close signalne svijeće; kasnije se precizira na cijenu ulaza)
+    strategy.exit("XL", from_entry = "Sweep Long", stop = close - slDist, limit = close + tpDist)
+
+if shortEntry
+    slDist := atrVal * slMult
+    tpDist := atrVal * tpMult
+    entryBarIndex := bar_index
+    strategy.entry("Sweep Short", strategy.short)
+    strategy.exit("XS", from_entry = "Sweep Short", stop = close + slDist, limit = close - tpDist)
+
+if strategy.position_size > 0 and not na(slDist)
+    strategy.exit("XL", from_entry = "Sweep Long", stop = strategy.position_avg_price - slDist, limit = strategy.position_avg_price + tpDist)
+if strategy.position_size < 0 and not na(slDist)
+    strategy.exit("XS", from_entry = "Sweep Short", stop = strategy.position_avg_price + slDist, limit = strategy.position_avg_price - tpDist)
+
+// ISPRAVKA 3: time-stop od svijeće ulaza, samo na zatvorenoj svijeći
+if confirmed and strategy.position_size != 0 and (bar_index - entryBarIndex) >= maxBarsInPos
+    strategy.close_all(comment = "Time Stop")
+
+if not ddOk and strategy.position_size != 0
+    strategy.close_all(comment = "Daily DD Cap")
+
+// ==========================================
+// 6. VIZUALIZACIJA
+// ==========================================
+plot(vwapVal, "VWAP", color = color.new(#2962ff, 0), linewidth = 2)
+plot(upperBand, "Upper Band", color = color.new(#ff6d00, 35), linewidth = 1)
+plot(lowerBand, "Lower Band", color = color.new(#00c853, 35), linewidth = 1)
+plotshape(longEntry, title = "Long Sweep", style = shape.triangleup, location = location.belowbar, color = #00c853, size = size.small)
+plotshape(shortEntry, title = "Short Sweep", style = shape.triangledown, location = location.abovebar, color = #ff1744, size = size.small)
